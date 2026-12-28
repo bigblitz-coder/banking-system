@@ -44,6 +44,16 @@ ruff format --check src tests
 Для запуска одного теста: `pytest -v tests/test_bank_account.py::test_deposit_and_withdraw`.
 Чтобы применить форматирование, выполни `ruff format src tests`.
 
+## Проверки на GitHub
+
+При открытии или обновлении Pull Request в `main`, а также при пуше в `main`
+[GitHub Actions](.github/workflows/ci.yml) запускает две проверки параллельно:
+
+- **Tests (pytest)** проверяет совместимость установленных зависимостей и запускает тесты.
+- **Lint and format (Ruff)** проверяет код и форматирование без изменения файлов.
+
+Результаты и логи доступны на вкладке **Checks** в Pull Request.
+
 ## Структура
 
 - `src/main.py` — демонстрация операций и обработка ошибок.
