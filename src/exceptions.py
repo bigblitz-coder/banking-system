@@ -18,6 +18,10 @@ class AccountStatusValidationError(AccountError):
     pass
 
 
+class AccountNumberValidationError(AccountError):
+    pass
+
+
 class AccountFrozenError(AccountError):
     pass
 
