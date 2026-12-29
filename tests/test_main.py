@@ -1,6 +1,9 @@
+from datetime import datetime
+from unittest.mock import patch
+
 import pytest
 
-from src.main import demo_withdrawals, main
+from src.main import demo_bank, demo_withdrawals, main
 
 
 def test_demo_continues_after_rejected_operations(
@@ -40,3 +43,44 @@ def test_same_withdrawal_uses_each_account_rules(
             for line in accounts
         )
     assert "Withdraw failed: Insufficient uninvested funds" in lines
+
+
+def test_bank_demo(
+    capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    passwords = ("Example password for Ivan", "Example password for Anna")
+    with (
+        patch("src.bank.datetime") as clock,
+        patch("src.main.token_urlsafe", side_effect=passwords),
+    ):
+        clock.now.return_value = datetime(2026, 1, 1, 12)
+        demo_bank()
+    output = capsys.readouterr().out
+    assert "Иванов Иван: login successful" in output
+    assert "Frozen accounts: 1" in output
+    assert "Иванов Иван: frozen, available: 0.00 RUB" in output
+    assert "Иванов Иван: active, available: 1200.00 RUB" in output
+    assert "Bank total before closing: 2500.00 RUB" in output
+    assert "Savings payout: 500.00 RUB" in output
+    assert (
+        "Ranking by RUB balance:\nИванов Иван: 1200.00 RUB\nПетрова Анна: 800.00 RUB"
+        in output
+    )
+    assert "Bank total after closing: 2000.00 RUB" in output
+    for attempt in (1, 2, 3):
+        assert f"Петрова Анна: login attempt {attempt} failed" in output
+    assert "Петрова Анна: blocked" in output
+    assert "blocked after 3 failed login attempts" in caplog.text
+    for password in (*passwords, "wrong password"):
+        assert password not in output and password not in caplog.text
+
+
+def test_bank_demo_at_night(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch("src.bank.datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, 0)
+        main()
+    output = capsys.readouterr().out
+    assert (
+        "Bank operation rejected: Service is unavailable from 00:00 to 05:00" in output
+    )
+    assert "Savings payout:" not in output

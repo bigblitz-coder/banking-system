@@ -3,6 +3,14 @@ from unittest.mock import patch
 
 import pytest
 
+from src.accounts import (
+    AccountStatus,
+    BankAccount,
+    Currency,
+    InvestmentAccount,
+    PremiumAccount,
+    SavingsAccount,
+)
 from src.exceptions import (
     AccountClosedError,
     AccountFrozenError,
@@ -13,14 +21,6 @@ from src.exceptions import (
     InsufficientFundsError,
     InvalidOperationError,
     OwnerValidationError,
-)
-from src.models import (
-    AccountStatus,
-    BankAccount,
-    Currency,
-    InvestmentAccount,
-    PremiumAccount,
-    SavingsAccount,
 )
 
 
@@ -112,7 +112,7 @@ def test_invalid_account_number(number) -> None:
     ],
 )
 def test_invalid_account_does_not_generate_id(account_type, terms, error) -> None:
-    with patch("src.models.uuid4") as generate_id:
+    with patch("src.accounts.uuid4") as generate_id:
         with pytest.raises(error):
             account_type("Greg", Currency.RUB, **terms)
         generate_id.assert_not_called()
@@ -125,7 +125,9 @@ def test_invalid_owner(owner) -> None:
 
 
 def test_currency_requires_enum() -> None:
-    with pytest.raises(CurrencyValidationError):
+    with pytest.raises(
+        CurrencyValidationError, match="^Currency must be an instance of Currency$"
+    ):
         BankAccount("Greg", "RUB")
 
 
@@ -149,7 +151,6 @@ def test_deposit_and_withdraw(account: BankAccount) -> None:
     account.deposit(Decimal("500.50"))
     assert account.balance == Decimal("1500.50")
     account.withdraw(Decimal("200.25"))
-    # 10% от 200.25 = 20.025, комиссия округляется до 20.03.
     assert account.balance == Decimal("1280.22")
     assert account.account_id == account_id
 
@@ -190,6 +191,30 @@ def test_blocked_account_rejects_operation(status, error, operation) -> None:
     assert account.available_balance == Decimal(0)
     with pytest.raises(error):
         operation(account, Decimal(100))
+    assert account.balance == Decimal(1000)
+
+
+def test_unfreeze_restores_access(account: BankAccount) -> None:
+    account._freeze()
+    account._unfreeze()
+    assert account.status is AccountStatus.ACTIVE
+    assert account.available_balance == Decimal(1000)
+    account.deposit(Decimal(100))
+    assert account.balance == Decimal(1100)
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (AccountStatus.ACTIVE, InvalidOperationError),
+        (AccountStatus.CLOSED, AccountClosedError),
+    ],
+)
+def test_unfreeze_rejects_non_frozen_account(status, error) -> None:
+    account = BankAccount("Alex", Currency.RUB, Decimal(1000), status)
+    with pytest.raises(error):
+        account._unfreeze()
+    assert account.status is status
     assert account.balance == Decimal(1000)
 
 

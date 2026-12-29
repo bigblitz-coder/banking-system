@@ -2,13 +2,13 @@ from decimal import Decimal
 
 import pytest
 
+from src.accounts import AccountStatus, Currency, PremiumAccount, SavingsAccount
 from src.exceptions import (
     AccountClosedError,
     AccountFrozenError,
     InsufficientFundsError,
     InvalidOperationError,
 )
-from src.models import AccountStatus, Currency, PremiumAccount, SavingsAccount
 
 
 def savings(status: AccountStatus = AccountStatus.ACTIVE) -> SavingsAccount:
@@ -97,20 +97,26 @@ def test_premium_limit_excludes_fixed_fee() -> None:
 
 
 @pytest.mark.parametrize("invalid", [Decimal(0), Decimal(-1), Decimal("NaN"), 1])
-@pytest.mark.parametrize("field", ["min_balance", "monthly_rate"])
-def test_invalid_savings_terms(field: str, invalid) -> None:
+@pytest.mark.parametrize(
+    ("field", "label"),
+    [("min_balance", "Minimum balance"), ("monthly_rate", "Monthly rate")],
+)
+def test_invalid_savings_terms(field: str, label: str, invalid) -> None:
     terms = {"min_balance": Decimal(100), "monthly_rate": Decimal("0.02")}
     terms[field] = invalid
-    with pytest.raises(InvalidOperationError):
+    with pytest.raises(InvalidOperationError, match=f"^{label} must be "):
         SavingsAccount("Bob", Currency.RUB, Decimal(1000), **terms)
 
 
 @pytest.mark.parametrize("invalid", [Decimal(0), Decimal(-1), Decimal("NaN"), 1])
-@pytest.mark.parametrize("field", ["overdraft_limit", "withdrawal_fee"])
-def test_invalid_premium_terms(field: str, invalid) -> None:
+@pytest.mark.parametrize(
+    ("field", "label"),
+    [("overdraft_limit", "Overdraft limit"), ("withdrawal_fee", "Withdrawal fee")],
+)
+def test_invalid_premium_terms(field: str, label: str, invalid) -> None:
     terms = {"overdraft_limit": Decimal(500), "withdrawal_fee": Decimal(25)}
     terms[field] = invalid
-    with pytest.raises(InvalidOperationError):
+    with pytest.raises(InvalidOperationError, match=f"^{label} must be "):
         PremiumAccount("Eva", Currency.RUB, **terms)
 
 
