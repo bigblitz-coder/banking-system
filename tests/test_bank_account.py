@@ -62,19 +62,32 @@ def test_deposit_and_withdraw(account: BankAccount) -> None:
     account.deposit(Decimal("500.50"))
     assert account.balance == Decimal("1500.50")
     account.withdraw(Decimal("200.25"))
-    assert account.balance == Decimal("1300.25")
+    # 10% от 200.25 = 20.025, комиссия округляется до 20.03.
+    assert account.balance == Decimal("1280.22")
     assert account.account_id == account_id
 
 
-def test_withdraw_entire_balance(account: BankAccount) -> None:
-    account.withdraw(account.balance)
+def test_withdraw_exact_balance_including_fee(account: BankAccount) -> None:
+    account.deposit(Decimal(100))
+    account.withdraw(Decimal(1000))
     assert account.balance == Decimal(0)
 
 
-def test_insufficient_funds_preserves_balance(account: BankAccount) -> None:
+@pytest.mark.parametrize("amount", [Decimal(1000), Decimal("1000.01")])
+def test_insufficient_funds_preserves_balance(
+    account: BankAccount, amount: Decimal
+) -> None:
     with pytest.raises(InsufficientFundsError):
-        account.withdraw(Decimal("1000.01"))
+        account.withdraw(amount)
     assert account.balance == Decimal(1000)
+
+
+def test_withdrawal_limit_excludes_fee() -> None:
+    account = BankAccount("Greg", Currency.RUB, Decimal(60000))
+    with pytest.raises(InvalidOperationError):
+        account.withdraw(Decimal("50000.01"))
+    account.withdraw(Decimal(50000))
+    assert account.balance == Decimal(5000)
 
 
 @pytest.mark.parametrize("operation", [BankAccount.deposit, BankAccount.withdraw])
@@ -87,6 +100,7 @@ def test_insufficient_funds_preserves_balance(account: BankAccount) -> None:
 )
 def test_blocked_account_rejects_operation(status, error, operation) -> None:
     account = BankAccount("Alex", Currency.RUB, Decimal(1000), status)
+    assert account.available_balance == Decimal(0)
     with pytest.raises(error):
         operation(account, Decimal(100))
     assert account.balance == Decimal(1000)
