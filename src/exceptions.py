@@ -36,3 +36,27 @@ class InvalidOperationError(AccountError):
 
 class InsufficientFundsError(AccountError):
     pass
+
+
+class ClientError(Exception):
+    pass
+
+
+class ClientNameValidationError(ClientError):
+    pass
+
+
+class ClientAgeValidationError(ClientError):
+    pass
+
+
+class ClientContactValidationError(ClientError):
+    pass
+
+
+class ClientPasswordValidationError(ClientError):
+    pass
+
+
+class ClientStatusValidationError(ClientError):
+    pass

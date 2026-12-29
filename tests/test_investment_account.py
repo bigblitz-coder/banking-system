@@ -2,13 +2,13 @@ from decimal import Decimal
 
 import pytest
 
+from src.accounts import AccountStatus, AssetType, Currency, InvestmentAccount
 from src.exceptions import (
     AccountClosedError,
     AccountFrozenError,
     InsufficientFundsError,
     InvalidOperationError,
 )
-from src.models import AccountStatus, AssetType, Currency, InvestmentAccount
 
 
 @pytest.fixture

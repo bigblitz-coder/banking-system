@@ -48,28 +48,28 @@ class AbstractAccount(ABC):
         account_number: str | None = None,
     ) -> None:
         if not isinstance(owner, str):
-            raise OwnerValidationError("owner must be a string")
+            raise OwnerValidationError("Account owner must be a string")
         owner = owner.strip()
         if not owner:
-            raise OwnerValidationError(owner, "owner must not be empty")
+            raise OwnerValidationError("Account owner must not be empty")
 
         if not isinstance(currency, Currency):
-            raise CurrencyValidationError(
-                currency, "currency must be an instance of Currency"
-            )
+            raise CurrencyValidationError("Currency must be an instance of Currency")
 
         self._validate_initial_balance(balance)
 
         if not isinstance(status, AccountStatus):
             raise AccountStatusValidationError(
-                status, "status must be an instance of AccountStatus"
+                "Account status must be an instance of AccountStatus"
             )
 
         if account_number is not None:
             if not isinstance(account_number, str):
                 raise AccountNumberValidationError("Account number must be a string")
             if not re.fullmatch(r"[0-9]{12}", account_number):
-                raise AccountNumberValidationError("Account number must be 12 digits")
+                raise AccountNumberValidationError(
+                    "Account number must contain exactly 12 digits"
+                )
 
         self._owner = owner
         self._currency = currency
@@ -129,45 +129,45 @@ class AbstractAccount(ABC):
     def get_account_info(self) -> str:
         pass
 
+    def _freeze(self) -> None:
+        self._check_status()
+        self._status = AccountStatus.FROZEN
+
+    def _unfreeze(self) -> None:
+        if self.status is AccountStatus.CLOSED:
+            raise AccountClosedError("Account is closed")
+        if self.status is not AccountStatus.FROZEN:
+            raise InvalidOperationError("Account is not frozen")
+        self._status = AccountStatus.ACTIVE
+
     def _check_status(self) -> None:
-        if self.status == AccountStatus.CLOSED:
-            raise AccountClosedError(self.status)
-        if self.status == AccountStatus.FROZEN:
-            raise AccountFrozenError(self.status)
+        if self.status is AccountStatus.CLOSED:
+            raise AccountClosedError("Account is closed")
+        if self.status is AccountStatus.FROZEN:
+            raise AccountFrozenError("Account is frozen")
 
     @staticmethod
     def _validate_initial_balance(balance: Decimal) -> None:
         if not isinstance(balance, Decimal):
-            raise BalanceValidationError(balance, "balance must be a decimal number")
+            raise BalanceValidationError("Initial balance must be a Decimal")
         if not balance.is_finite():
-            raise BalanceValidationError(
-                balance, "balance must be a finite decimal number"
-            )
+            raise BalanceValidationError("Initial balance must be finite")
         if balance < 0:
-            raise BalanceValidationError(balance, "balance must be non-negative")
+            raise BalanceValidationError("Initial balance must be non-negative")
 
     @staticmethod
-    def _validate_amount(amount: Decimal) -> None:
+    def _validate_amount(amount: Decimal, *, field: str = "Amount") -> None:
         if not isinstance(amount, Decimal):
-            raise InvalidOperationError("Amount must be a Decimal")
+            raise InvalidOperationError(f"{field} must be a Decimal")
         if not amount.is_finite():
-            raise InvalidOperationError("Amount must be finite")
+            raise InvalidOperationError(f"{field} must be finite")
         if amount <= 0:
-            raise InvalidOperationError("Amount must be positive")
+            raise InvalidOperationError(f"{field} must be positive")
 
 
 class BankAccount(AbstractAccount):
     WITHDRAWAL_LIMIT = Decimal(50000)
     WITHDRAWAL_FEE_RATE = Decimal("0.10")
-
-    def deposit(self, amount: Decimal) -> None:
-        self._check_status()
-        self._validate_amount(amount)
-
-        self._balance = self._balance + amount
-
-    def withdraw(self, amount: Decimal) -> None:
-        self._withdraw(amount, error_message="Insufficient funds")
 
     @property
     def available_balance(self) -> Decimal:
@@ -175,6 +175,18 @@ class BankAccount(AbstractAccount):
             return Decimal(0)
         return self.balance
 
+    @override
+    def deposit(self, amount: Decimal) -> None:
+        self._check_status()
+        self._validate_amount(amount)
+
+        self._balance = self._balance + amount
+
+    @override
+    def withdraw(self, amount: Decimal) -> None:
+        self._withdraw(amount, error_message="Insufficient funds")
+
+    @override
     def get_account_info(self) -> str:
         return str(self)
 
@@ -195,11 +207,23 @@ class BankAccount(AbstractAccount):
 
     def _check_limit(self, amount: Decimal) -> None:
         if amount > self.WITHDRAWAL_LIMIT:
-            raise InvalidOperationError("Out of limits")
+            raise InvalidOperationError("Withdrawal exceeds the per-transaction limit")
 
     def _calculate_withdrawal_fee(self, amount: Decimal) -> Decimal:
         fee = amount * self.WITHDRAWAL_FEE_RATE
         return fee.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    def _close(self) -> Decimal:
+        self._check_can_close()
+        payout = self._balance
+        self._balance = Decimal(0)
+        self._status = AccountStatus.CLOSED
+        return payout
+
+    def _check_can_close(self) -> None:
+        self._check_status()
+        if self.balance != Decimal(0):
+            raise InvalidOperationError("Balance must be zero to close the account")
 
 
 class SavingsAccount(BankAccount):
@@ -217,14 +241,22 @@ class SavingsAccount(BankAccount):
         monthly_rate: Decimal,
     ) -> None:
         self._validate_initial_balance(balance)
-        self._validate_amount(min_balance)
-        self._validate_amount(monthly_rate)
+        self._validate_amount(min_balance, field="Minimum balance")
+        self._validate_amount(monthly_rate, field="Monthly rate")
         if balance < min_balance:
-            raise InsufficientFundsError("Account balance less than minimum balance")
+            raise InsufficientFundsError("Initial balance is below the minimum balance")
 
         super().__init__(owner, currency, balance, status, account_number)
         self._min_balance = min_balance
         self._monthly_rate = monthly_rate
+
+    @override
+    def __str__(self) -> str:
+        return (
+            f"{super().__str__()} | "
+            f"Minimal balance: {self._min_balance:.2f} | "
+            f"Monthly rate: {self.monthly_rate:.2%}"
+        )
 
     @property
     def min_balance(self) -> Decimal:
@@ -243,22 +275,27 @@ class SavingsAccount(BankAccount):
 
     @override
     def withdraw(self, amount: Decimal) -> None:
-        self._withdraw(amount, error_message="Minimum balance requirement violated")
+        self._withdraw(
+            amount,
+            error_message="Withdrawal would reduce the balance below the minimum",
+        )
 
     def apply_monthly_interest(self) -> None:
         self._check_status()
         interest = self.balance * self._monthly_rate
         self._balance += interest.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-    def __str__(self) -> str:
-        return (
-            f"{super().__str__()} | "
-            f"Minimal balance: {self._min_balance:.2f} | "
-            f"Monthly rate: {self.monthly_rate:.2%}"
-        )
-
+    @override
     def get_account_info(self) -> str:
         return f"{self} | Available for withdrawal: {self.available_balance:.2f}"
+
+    @override
+    def _check_can_close(self) -> None:
+        self._check_status()
+        if self.balance != self.min_balance:
+            raise InvalidOperationError(
+                "Balance must equal the minimum balance to close the account"
+            )
 
 
 class PremiumAccount(BankAccount):
@@ -275,12 +312,21 @@ class PremiumAccount(BankAccount):
         overdraft_limit: Decimal,
         withdrawal_fee: Decimal,
     ) -> None:
-        self._validate_amount(overdraft_limit)
-        self._validate_amount(withdrawal_fee)
+        self._validate_amount(overdraft_limit, field="Overdraft limit")
+        self._validate_amount(withdrawal_fee, field="Withdrawal fee")
 
         super().__init__(owner, currency, balance, status, account_number)
         self._overdraft_limit = overdraft_limit
         self._withdrawal_fee = withdrawal_fee
+
+    @override
+    def __str__(self) -> str:
+        return (
+            f"{super().__str__()} | "
+            f"Overdraft limit: {self._overdraft_limit:.2f} | "
+            f"Withdrawal fee: {self._withdrawal_fee:.2f} | "
+            f"Withdrawal limit: {self.WITHDRAWAL_LIMIT:.2f}"
+        )
 
     @property
     def overdraft_limit(self) -> Decimal:
@@ -299,24 +345,17 @@ class PremiumAccount(BankAccount):
 
     @override
     def withdraw(self, amount: Decimal) -> None:
-        self._withdraw(amount, error_message="Overdraft limit exceeded")
-
-    @override
-    def _calculate_withdrawal_fee(self, amount: Decimal) -> Decimal:
-        return self._withdrawal_fee
-
-    @override
-    def __str__(self) -> str:
-        return (
-            f"{super().__str__()} | "
-            f"Overdraft limit: {self._overdraft_limit:.2f} | "
-            f"Withdrawal fee: {self._withdrawal_fee:.2f} | "
-            f"Withdrawal limit: {self.WITHDRAWAL_LIMIT:.2f}"
+        self._withdraw(
+            amount, error_message="Withdrawal would exceed the overdraft limit"
         )
 
     @override
     def get_account_info(self) -> str:
         return f"{self} | Available including overdraft: {self.available_balance:.2f}"
+
+    @override
+    def _calculate_withdrawal_fee(self, amount: Decimal) -> Decimal:
+        return self._withdrawal_fee
 
 
 class InvestmentAccount(BankAccount):
@@ -331,6 +370,10 @@ class InvestmentAccount(BankAccount):
         super().__init__(owner, currency, balance, status, account_number)
         self._portfolio = {asset: Decimal(0) for asset in AssetType}
 
+    @override
+    def __str__(self) -> str:
+        return f"{super().__str__()} | Portfolio value: {self.portfolio_value:.2f}"
+
     @property
     def portfolio(self) -> dict[AssetType, Decimal]:
         return self._portfolio.copy()
@@ -339,14 +382,18 @@ class InvestmentAccount(BankAccount):
     def portfolio_value(self) -> Decimal:
         return sum(self._portfolio.values(), Decimal(0))
 
+    @override
+    def withdraw(self, amount: Decimal) -> None:
+        self._withdraw(amount, error_message="Insufficient uninvested funds")
+
     def invest(self, asset: AssetType, amount: Decimal) -> None:
         self._check_status()
         if not isinstance(asset, AssetType):
-            raise InvalidOperationError("Asset not supported")
+            raise InvalidOperationError("Asset must be an instance of AssetType")
 
         self._validate_amount(amount)
         if self.available_balance < amount:
-            raise InsufficientFundsError("Balance not enough")
+            raise InsufficientFundsError("Insufficient uninvested funds")
         self._balance -= amount
         self._portfolio[asset] += amount
 
@@ -356,21 +403,21 @@ class InvestmentAccount(BankAccount):
     ) -> Decimal:
         self._check_status()
         if not isinstance(growth_rates, dict):
-            raise InvalidOperationError("Asset not supported")
+            raise InvalidOperationError("Growth rates must be a dictionary")
 
         for asset, rate in growth_rates.items():
             if not isinstance(asset, AssetType):
-                raise InvalidOperationError("Invalid asset type")
+                raise InvalidOperationError("Asset must be an instance of AssetType")
 
             if not isinstance(rate, Decimal):
-                raise InvalidOperationError("Rate must be a Decimal")
+                raise InvalidOperationError("Growth rate must be a Decimal")
 
             if not rate.is_finite():
-                raise InvalidOperationError("Rate must be finite")
+                raise InvalidOperationError("Growth rate must be finite")
 
         for asset, amount in self._portfolio.items():
             if amount > 0 and asset not in growth_rates:
-                raise InvalidOperationError("Missing key")
+                raise InvalidOperationError(f"Growth rate is required for {asset.name}")
 
         total = sum(
             (
@@ -384,13 +431,11 @@ class InvestmentAccount(BankAccount):
         return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @override
-    def withdraw(self, amount: Decimal) -> None:
-        self._withdraw(amount, error_message="Insufficient uninvested funds")
-
-    @override
-    def __str__(self) -> str:
-        return f"{super().__str__()} | Portfolio value: {self.portfolio_value:.2f}"
-
-    @override
     def get_account_info(self) -> str:
         return f"{self} | Total assets: {self.balance + self.portfolio_value:.2f}"
+
+    @override
+    def _check_can_close(self) -> None:
+        super()._check_can_close()
+        if self.portfolio_value != Decimal(0):
+            raise InvalidOperationError("Portfolio must be empty to close the account")
