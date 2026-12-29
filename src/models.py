@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from src.exceptions import (
     AccountClosedError,
     AccountFrozenError,
+    AccountNumberValidationError,
     AccountStatusValidationError,
     BalanceValidationError,
     CurrencyValidationError,
@@ -44,34 +45,42 @@ class AbstractAccount(ABC):
         currency: Currency,
         balance: Decimal = Decimal(0),
         status: AccountStatus = AccountStatus.ACTIVE,
+        account_number: str | None = None,
     ) -> None:
         if not isinstance(owner, str):
             raise OwnerValidationError("owner must be a string")
-        if not owner.strip():
+        owner = owner.strip()
+        if not owner:
             raise OwnerValidationError(owner, "owner must not be empty")
-        self._owner = owner.strip()
 
         if not isinstance(currency, Currency):
             raise CurrencyValidationError(
                 currency, "currency must be an instance of Currency"
             )
 
-        if not isinstance(balance, Decimal):
-            raise BalanceValidationError(balance, "balance must be a decimal number")
-        if not balance.is_finite():
-            raise BalanceValidationError(
-                balance, "balance must be a finite decimal number"
-            )
+        self._validate_initial_balance(balance)
 
         if not isinstance(status, AccountStatus):
             raise AccountStatusValidationError(
                 status, "status must be an instance of AccountStatus"
             )
 
+        if account_number is not None:
+            if not isinstance(account_number, str):
+                raise AccountNumberValidationError("Account number must be a string")
+            if not re.fullmatch(r"[0-9]{12}", account_number):
+                raise AccountNumberValidationError("Account number must be 12 digits")
+
+        self._owner = owner
         self._currency = currency
         self._balance = balance
         self._status = status
         self._account_id = uuid4()
+        self._account_number = (
+            account_number
+            if account_number is not None
+            else str(self._account_id.int)[-12:]
+        )
 
     def __str__(self) -> str:
         account_type = re.sub(r"(?<!^)(?=[A-Z])", " ", type(self).__name__)
@@ -90,7 +99,7 @@ class AbstractAccount(ABC):
 
     @property
     def account_number(self) -> str:
-        return str(self._account_id.int)[-12:]
+        return self._account_number
 
     @property
     def owner(self) -> str:
@@ -127,6 +136,17 @@ class AbstractAccount(ABC):
             raise AccountFrozenError(self.status)
 
     @staticmethod
+    def _validate_initial_balance(balance: Decimal) -> None:
+        if not isinstance(balance, Decimal):
+            raise BalanceValidationError(balance, "balance must be a decimal number")
+        if not balance.is_finite():
+            raise BalanceValidationError(
+                balance, "balance must be a finite decimal number"
+            )
+        if balance < 0:
+            raise BalanceValidationError(balance, "balance must be non-negative")
+
+    @staticmethod
     def _validate_amount(amount: Decimal) -> None:
         if not isinstance(amount, Decimal):
             raise InvalidOperationError("Amount must be a Decimal")
@@ -139,17 +159,6 @@ class AbstractAccount(ABC):
 class BankAccount(AbstractAccount):
     WITHDRAWAL_LIMIT = Decimal(50000)
     WITHDRAWAL_FEE_RATE = Decimal("0.10")
-
-    def __init__(
-        self,
-        owner: str,
-        currency: Currency,
-        balance: Decimal = Decimal(0),
-        status: AccountStatus = AccountStatus.ACTIVE,
-    ) -> None:
-        super().__init__(owner, currency, balance, status)
-        if self._balance < Decimal(0):
-            raise BalanceValidationError(self._balance, "balance must be non-negative")
 
     def deposit(self, amount: Decimal) -> None:
         self._check_status()
@@ -202,16 +211,18 @@ class SavingsAccount(BankAccount):
         currency: Currency,
         balance: Decimal,
         status: AccountStatus = AccountStatus.ACTIVE,
+        account_number: str | None = None,
         *,
         min_balance: Decimal,
         monthly_rate: Decimal,
     ) -> None:
-        super().__init__(owner, currency, balance, status)
+        self._validate_initial_balance(balance)
         self._validate_amount(min_balance)
         self._validate_amount(monthly_rate)
         if balance < min_balance:
             raise InsufficientFundsError("Account balance less than minimum balance")
 
+        super().__init__(owner, currency, balance, status, account_number)
         self._min_balance = min_balance
         self._monthly_rate = monthly_rate
 
@@ -259,14 +270,15 @@ class PremiumAccount(BankAccount):
         currency: Currency,
         balance: Decimal = Decimal(0),
         status: AccountStatus = AccountStatus.ACTIVE,
+        account_number: str | None = None,
         *,
         overdraft_limit: Decimal,
         withdrawal_fee: Decimal,
     ) -> None:
-        super().__init__(owner, currency, balance, status)
         self._validate_amount(overdraft_limit)
         self._validate_amount(withdrawal_fee)
 
+        super().__init__(owner, currency, balance, status, account_number)
         self._overdraft_limit = overdraft_limit
         self._withdrawal_fee = withdrawal_fee
 
@@ -314,8 +326,9 @@ class InvestmentAccount(BankAccount):
         currency: Currency,
         balance: Decimal = Decimal(0),
         status: AccountStatus = AccountStatus.ACTIVE,
+        account_number: str | None = None,
     ) -> None:
-        super().__init__(owner, currency, balance, status)
+        super().__init__(owner, currency, balance, status, account_number)
         self._portfolio = {asset: Decimal(0) for asset in AssetType}
 
     @property
