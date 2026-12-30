@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.main import demo_bank, demo_withdrawals, main
+from src.main import demo_bank, demo_transactions, demo_withdrawals, main
 
 
 def test_demo_continues_after_rejected_operations(
@@ -84,3 +84,21 @@ def test_bank_demo_at_night(capsys: pytest.CaptureFixture[str]) -> None:
         "Bank operation rejected: Service is unavailable from 00:00 to 05:00" in output
     )
     assert "Savings payout:" not in output
+    assert "=== Transaction queue ===" not in output
+
+
+def test_ten_transactions_demo(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch("src.bank.datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, 12)
+        demo_transactions()
+    output = capsys.readouterr().out
+    assert "Queued: 10" in output
+    assert output.count(", completed") == 7
+    assert (
+        "1. Мария -> Анна: 10.00 USD, fee: 0.00, completed\n   Credited: 900.00 RUB"
+        in output
+    )
+    assert "Иван -> Олег: 200.00 RUB, fee: 2.00, completed" in output
+    assert output.count("failed: Account is frozen") == 2
+    assert output.count("failed: Insufficient funds for transfer") == 1
+    assert "Remaining in queue: 0" in output

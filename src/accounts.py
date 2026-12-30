@@ -190,6 +190,21 @@ class BankAccount(AbstractAccount):
     def get_account_info(self) -> str:
         return str(self)
 
+    def _transfer_to(
+        self, recipient: "BankAccount", debit: Decimal, credit: Decimal
+    ) -> None:
+        self._check_status()
+        recipient._check_status()
+        self._validate_amount(debit)
+        self._validate_amount(credit)
+        if debit > self.available_balance:
+            raise InsufficientFundsError("Insufficient funds for transfer")
+
+        self._balance, recipient._balance = (
+            self.balance - debit,
+            recipient.balance + credit,
+        )
+
     def _withdraw(
         self,
         amount: Decimal,

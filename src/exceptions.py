@@ -60,3 +60,11 @@ class ClientPasswordValidationError(ClientError):
 
 class ClientStatusValidationError(ClientError):
     pass
+
+
+class TransactionError(Exception):
+    pass
+
+
+class RateUnavailableError(TransactionError):
+    pass
