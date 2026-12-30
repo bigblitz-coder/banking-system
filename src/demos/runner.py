@@ -1,19 +1,21 @@
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 
 from src import clock
 from src.accounts import Currency
 from src.bank import Bank
+from src.reports import ReportBuilder
 from src.transactions import TransactionStatus
 from src.transactions.processor import TransactionProcessor
 from src.transactions.queue import TransactionQueue
 
 from .generator import generate_transactions
-from .reports import print_client, print_event, print_summary
+from .reports import print_event, show_reports
 from .setup import create_bank
 
 
-def run_demo() -> Bank:
+def run_demo(output_dir: Path | None = None) -> Bank:
     start = datetime(2026, 1, 15, 10)
     queue = TransactionQueue()
     processor = TransactionProcessor()
@@ -25,11 +27,12 @@ def run_demo() -> Bank:
         print(f"Клиентов: {len(clients)} | Счетов: {len(accounts)}")
         print("\n=== Очередь переводов ===")
         transactions = generate_transactions(accounts)
-        by_id = {}
-        for number, tx in enumerate(transactions, start=1):
+        builder = ReportBuilder(bank, transactions)
+        client_id = clients["ivan"].client_id
+        builder.record_balance(client_id)
+        for tx in transactions:
             queue.add(tx)
-            by_id[tx.transaction_id] = (number, tx)
-            print_event(number, tx)
+            print_event(builder.transaction_number(tx), tx)
 
     print("\n=== Исполнение переводов ===")
     while queue:
@@ -43,10 +46,9 @@ def run_demo() -> Bank:
                 processor.set_rate(Currency.EUR, Currency.RUB, Decimal(100))
                 print(f"{moment:%H:%M:%S} Курс обновлён: 1 EUR = 100 RUB")
             for tx in processor.process_ready(queue):
-                number, _ = by_id[tx.transaction_id]
-                print_event(number, tx)
+                print_event(builder.transaction_number(tx), tx)
+            builder.record_balance(client_id)
 
     print(f"Осталось в очереди: {len(queue)}")
-    print_client(clients["ivan"], accounts, bank.audit_log, by_id)
-    print_summary(bank, transactions)
+    show_reports(builder, client_id, output_dir)
     return bank

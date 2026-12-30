@@ -23,6 +23,7 @@ def test_processor_leaves_future_transaction_queued(
     assert processor.process_ready(queue) == []
     assert future.status is TransactionStatus.QUEUED and future.attempts == 0
     assert ready.status is TransactionStatus.COMPLETED and ready.attempts == 1
+    assert ready.finished_at is not None
     assert ready.finished_at >= ready.created_at
     assert ready.fee == 0 and ready.credited_amount == Decimal(50)
     assert (sender.balance, recipient.balance) == (Decimal(950), Decimal(100))

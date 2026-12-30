@@ -54,6 +54,14 @@ def test_bank_and_masked_accounts(demo) -> None:
         InvestmentAccount,
     }
     assert "Клиентов: 8 | Счетов: 12" in output
+    assert "Активных: 11\nЗамороженных: 1\nЗакрытых: 0" in output
+    types = output.split("=== Счета по типам ===\n")[1].split("\n\n")[0]
+    assert sorted(types.splitlines()) == [
+        "BankAccount: 9",
+        "InvestmentAccount: 1",
+        "PremiumAccount: 1",
+        "SavingsAccount: 1",
+    ]
     assert "Demo test password" not in output
     for client in clients:
         assert client.email not in output and client.phone not in output
@@ -120,6 +128,11 @@ def test_client_history_shows_actual_money_movements(demo) -> None:
     assert "#10 ****1001 +900.00 RUB ← Соколова Мария" in history
     assert "#09 ****1001 +1500.00 RUB ← Орлов Максим" in history
     assert history.count("#09 ") == 1 and "#06 " not in history
+    assert "Поступило: 4585.00 RUB" in output
+    assert "Списано с учётом комиссий: 9007.50 RUB" in output
+    assert "Из них комиссии: 2.50 RUB" in output
+    assert "Изменение баланса: -4422.50 RUB" in output
+    assert "Исходящие переводы: средний риск — 5, высокий — 2" in output
 
 
 def test_statistics_count_transfers_separately_from_attempts(demo) -> None:
@@ -133,6 +146,7 @@ def test_statistics_count_transfers_separately_from_attempts(demo) -> None:
         in output
     )
     assert f"Подозрительных: {len(audit.suspicious_transactions())}" in output
+    assert "Комиссии за переводы:\n2.50 RUB\n\n" in output
 
 
 def test_ranking_and_currency_balances(demo) -> None:
@@ -146,7 +160,14 @@ def test_ranking_and_currency_balances(demo) -> None:
     assert bank.get_total_balance() == Decimal(776_000) + 900 + 1500 - Decimal("2.50")
     assert bank.get_total_balance(Currency.USD) == 1990
     assert bank.get_total_balance(Currency.EUR) == 1485
-    assert "Общий баланс банка:\n778397.50 RUB\n1990.00 USD\n1485.00 EUR" in output
+    balances = output.split("Общий баланс банка:\n")[1].splitlines()
+    assert balances == [
+        "1990.00 USD",
+        "1485.00 EUR",
+        "778397.50 RUB",
+        "0.00 KZT",
+        "0.00 CNY",
+    ]
 
 
 def test_choose_two_distinct_accounts() -> None:

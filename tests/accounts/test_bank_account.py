@@ -124,16 +124,18 @@ def test_invalid_owner(owner) -> None:
         BankAccount(owner, Currency.RUB)
 
 
-def test_currency_requires_enum() -> None:
+@pytest.mark.parametrize("currency", ["RUB", None])
+def test_currency_requires_enum(currency) -> None:
     with pytest.raises(
         CurrencyValidationError, match="^Currency must be an instance of Currency$"
     ):
-        BankAccount("Greg", "RUB")
+        BankAccount("Greg", currency)
 
 
-def test_status_requires_enum() -> None:
+@pytest.mark.parametrize("status", ["active", None])
+def test_status_requires_enum(status) -> None:
     with pytest.raises(AccountStatusValidationError):
-        BankAccount("Greg", Currency.RUB, status="active")
+        BankAccount("Greg", Currency.RUB, status=status)
 
 
 @pytest.mark.parametrize(

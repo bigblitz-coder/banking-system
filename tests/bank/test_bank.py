@@ -57,11 +57,16 @@ def test_registration_and_lookup(bank: Bank, client: Client) -> None:
     with pytest.raises(ClientError):
         bank.add_client(client)
     with pytest.raises(ClientError):
-        bank.add_client("invalid")
-    with pytest.raises(ClientError):
         bank.open_account(uuid4(), BankAccount, Currency.RUB)
     assert bank._get_client(client.client_id) is client
     assert client.account_numbers == []
+
+
+@pytest.mark.parametrize("invalid", ["invalid", None])
+def test_registration_rejects_non_clients(bank: Bank, invalid) -> None:
+    with pytest.raises(ClientError):
+        bank.add_client(invalid)
+    assert bank.client_count == 1
 
 
 def test_unknown_client_cannot_log_in(bank: Bank, client: Client) -> None:
@@ -208,6 +213,7 @@ def test_cannot_close_with_money_debt_or_investments(
 
 
 def test_search_accounts_by_status(bank: Bank, client: Client) -> None:
+    assert bank.client_count == 1 and bank.account_count == 0
     active = bank.open_account(client.client_id, BankAccount, Currency.RUB)
     frozen = bank.open_account(client.client_id, BankAccount, Currency.USD)
     closed = bank.open_account(client.client_id, BankAccount, Currency.RUB)
@@ -215,6 +221,8 @@ def test_search_accounts_by_status(bank: Bank, client: Client) -> None:
 
     bank.freeze_account(frozen.account_number)
     bank.close_account(closed.account_number)
+    assert bank.account_count == 3
+    assert bank.accounts == (active, frozen, closed)
     assert bank.search_accounts(AccountStatus.ACTIVE) == [active]
     assert bank.search_accounts(AccountStatus.FROZEN) == [frozen]
     assert bank.search_accounts(AccountStatus.CLOSED) == [closed]
@@ -275,10 +283,14 @@ def test_total_balance_by_currency_and_client(bank: Bank, client: Client) -> Non
     assert bank.get_total_balance(Currency.EUR) == Decimal(0)
     with pytest.raises(ClientError):
         bank.get_total_balance(client_id=uuid4())
+
+
+@pytest.mark.parametrize("currency", ["RUB", None])
+def test_total_balance_requires_currency_enum(bank: Bank, currency) -> None:
     with pytest.raises(
         CurrencyValidationError, match="^Currency must be an instance of Currency$"
     ):
-        bank.get_total_balance("RUB")
+        bank.get_total_balance(currency)
 
 
 def test_night_restrictions_preserve_state(bank: Bank, client: Client, clock) -> None:

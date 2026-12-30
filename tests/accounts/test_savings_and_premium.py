@@ -105,7 +105,13 @@ def test_invalid_savings_terms(field: str, label: str, invalid) -> None:
     terms = {"min_balance": Decimal(100), "monthly_rate": Decimal("0.02")}
     terms[field] = invalid
     with pytest.raises(InvalidOperationError, match=f"^{label} must be "):
-        SavingsAccount("Bob", Currency.RUB, Decimal(1000), **terms)
+        SavingsAccount(
+            "Bob",
+            Currency.RUB,
+            Decimal(1000),
+            min_balance=terms["min_balance"],
+            monthly_rate=terms["monthly_rate"],
+        )
 
 
 @pytest.mark.parametrize("invalid", [Decimal(0), Decimal(-1), Decimal("NaN"), 1])
@@ -117,7 +123,12 @@ def test_invalid_premium_terms(field: str, label: str, invalid) -> None:
     terms = {"overdraft_limit": Decimal(500), "withdrawal_fee": Decimal(25)}
     terms[field] = invalid
     with pytest.raises(InvalidOperationError, match=f"^{label} must be "):
-        PremiumAccount("Eva", Currency.RUB, **terms)
+        PremiumAccount(
+            "Eva",
+            Currency.RUB,
+            overdraft_limit=terms["overdraft_limit"],
+            withdrawal_fee=terms["withdrawal_fee"],
+        )
 
 
 @pytest.mark.parametrize(

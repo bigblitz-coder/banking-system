@@ -85,7 +85,7 @@ class AbstractAccount(ABC):
         return (
             f"Account type: {account_type} | "
             f"Client name: {self.owner} | "
-            f"Account number: ****{self.account_number[-4:]} | "
+            f"Account number: {self.masked_number} | "
             f"Status: {self.status.value.capitalize()} | "
             f"Balance: {self.balance:.2f} | "
             f"Currency: {self.currency.value}"
@@ -98,6 +98,10 @@ class AbstractAccount(ABC):
     @property
     def account_number(self) -> str:
         return self._account_number
+
+    @property
+    def masked_number(self) -> str:
+        return f"****{self.account_number[-4:]}"
 
     @property
     def owner(self) -> str:

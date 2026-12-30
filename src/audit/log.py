@@ -1,4 +1,3 @@
-import json
 from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -8,6 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from src.accounts import Currency
+from src.serialization import write_json
 from src.transactions import Transaction, TransactionStatus
 
 
@@ -73,16 +73,20 @@ class AuditLog:
         ]
 
     def save(self, path: Path) -> None:
-        data = [asdict(entry) for entry in self._entries]
-        text = json.dumps(data, default=self._serialize, ensure_ascii=False, indent=2)
-        path.write_text(text + "\n", encoding="utf-8")
+        write_json(path, [asdict(entry) for entry in self._entries])
+
+    def latest_entries(self) -> list[AuditEntry]:
+        latest = {entry.transaction_id: entry for entry in self._entries}
+        return list(latest.values())
 
     def suspicious_transactions(self) -> list[AuditEntry]:
-        return [entry for entry in self._latest() if entry.risk is not RiskLevel.LOW]
+        return [
+            entry for entry in self.latest_entries() if entry.risk is not RiskLevel.LOW
+        ]
 
     def client_risk_profile(self, client_id: UUID) -> dict[RiskLevel, int]:
         profile = {risk: 0 for risk in RiskLevel}
-        for entry in self._latest():
+        for entry in self.latest_entries():
             if entry.client_id == client_id:
                 profile[entry.risk] += 1
         return profile
@@ -91,10 +95,6 @@ class AuditLog:
         return Counter(
             entry.error for entry in self._entries if entry.error is not None
         )
-
-    def _latest(self) -> list[AuditEntry]:
-        latest = {entry.transaction_id: entry for entry in self._entries}
-        return list(latest.values())
 
     def _record(
         self,
@@ -126,13 +126,3 @@ class AuditLog:
                 error=transaction.failure_reason,
             )
         )
-
-    @staticmethod
-    def _serialize(value: object) -> str:
-        if isinstance(value, Enum):
-            return value.value
-        if isinstance(value, datetime):
-            return value.isoformat()
-        if isinstance(value, (UUID, Decimal)):
-            return str(value)
-        raise TypeError(f"Cannot serialize {type(value).__name__}")
