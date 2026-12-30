@@ -2,6 +2,7 @@ import logging
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, DecimalException
 
+from src import clock
 from src.accounts import Currency
 from src.audit import AuditLog, RiskAnalyzer, RiskLevel
 from src.bank import Bank
@@ -40,7 +41,7 @@ class TransactionProcessor:
 
     def process_ready(self, queue: TransactionQueue) -> list[Transaction]:
         Bank._check_operation_time()
-        now = datetime.now()
+        now = clock.now()
         processed = []
         while queue:
             transaction = queue.next_ready(now)

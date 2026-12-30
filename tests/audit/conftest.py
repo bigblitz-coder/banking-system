@@ -14,9 +14,9 @@ def noon() -> datetime:
 @pytest.fixture(autouse=True)
 def clocks(noon: datetime):
     with (
-        patch("src.bank.service.datetime") as bank,
-        patch("src.transactions.models.datetime") as creation,
-        patch("src.transactions.processor.datetime") as processing,
+        patch("src.bank.service.clock") as bank,
+        patch("src.transactions.models.clock") as creation,
+        patch("src.transactions.processor.clock") as processing,
     ):
         bank.now.return_value = noon
         creation.now.return_value = noon

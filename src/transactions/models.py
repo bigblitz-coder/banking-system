@@ -3,6 +3,7 @@ from decimal import Decimal
 from enum import Enum
 from uuid import UUID, uuid4
 
+from src import clock
 from src.accounts import BankAccount, Currency
 from src.exceptions import TransactionError
 
@@ -65,7 +66,7 @@ class Transaction:
         self._recipient = recipient
         self._amount = amount
         self._priority = priority
-        self._created_at = datetime.now()
+        self._created_at = clock.now()
         self._scheduled_at = scheduled_at or self._created_at
         self._finished_at: datetime | None = None
         self._status = TransactionStatus.CREATED
@@ -141,7 +142,7 @@ class Transaction:
 
     def _cancel(self) -> None:
         self._status = TransactionStatus.CANCELLED
-        self._finished_at = datetime.now()
+        self._finished_at = clock.now()
 
     def _complete(self, fee: Decimal, credited_amount: Decimal) -> None:
         self._attempts += 1
@@ -149,7 +150,7 @@ class Transaction:
         self._credited_amount = credited_amount
         self._failure_reason = None
         self._status = TransactionStatus.COMPLETED
-        self._finished_at = datetime.now()
+        self._finished_at = clock.now()
 
     def _record_failure(self, reason: str, retry_at: datetime | None) -> None:
         self._attempts += 1
@@ -158,4 +159,4 @@ class Transaction:
             self._scheduled_at = retry_at
             return
         self._status = TransactionStatus.FAILED
-        self._finished_at = datetime.now()
+        self._finished_at = clock.now()
