@@ -1,107 +1,161 @@
-from datetime import datetime
+import re
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta
+from decimal import Decimal
+from io import StringIO
+from random import Random
 from unittest.mock import patch
 
 import pytest
 
-from src.demos.accounts import demo_withdrawals
-from src.demos.bank import demo_bank
-from src.demos.transactions import demo_transactions
-from src.main import main
+from src import clock
+from src.accounts import (
+    AccountStatus,
+    BankAccount,
+    Currency,
+    InvestmentAccount,
+    PremiumAccount,
+    SavingsAccount,
+)
+from src.audit import RiskFactor, RiskLevel
+from src.bank import Bank
+from src.demos.generator import choose_accounts
+from src.demos.runner import run_demo
+from src.exceptions import InvalidOperationError
+from src.transactions import TransactionStatus
 
 
-def test_demo_continues_after_rejected_operations(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    main()
-    output = capsys.readouterr().out
-
-    assert "Balance: 1500.00 RUB" in output
-    assert "Withdraw: 200.00 RUB, fee: 20.00 RUB" in output
-    assert "Deposit failed: Account is frozen" in output
-    assert "Withdraw failed: Account is frozen" in output
-    assert "Balance: 1000.00 RUB" in output
-    assert "Withdraw failed: Insufficient funds\nBalance: 1280.00 RUB" in output
-    assert "Balance: 10200.00 | Currency: RUB" in output
-    assert "Balance: -225.00 RUB" in output
-    assert "After depositing 225 RUB:\nBalance: 0.00 RUB" in output
-    assert "Portfolio value: 60000.00 | Total assets: 100000.00" in output
-    assert "Projected yearly growth: 4500.00 RUB" in output
-
-
-def test_same_withdrawal_uses_each_account_rules(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    demo_withdrawals()
-    lines = capsys.readouterr().out.splitlines()
-    accounts = [line for line in lines if line.startswith("Account type:")]
-    assert len(accounts) == 4
-    for kind, balance in [
-        ("Bank", "10.00"),
-        ("Savings", "100.00"),
-        ("Premium", "-50.00"),
-        ("Investment", "700.00"),
-    ]:
-        assert any(
-            f"{kind} Account" in line and f"Balance: {balance} |" in line
-            for line in accounts
-        )
-    assert "Withdraw failed: Insufficient uninvested funds" in lines
-
-
-def test_bank_demo(
-    capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
-) -> None:
-    passwords = ("Example password for Ivan", "Example password for Anna")
+@pytest.fixture(scope="module")
+def demo() -> tuple[Bank, str]:
+    output = StringIO()
+    night = datetime(2026, 1, 1, 2)
     with (
-        patch("src.bank.service.datetime") as clock,
-        patch("src.demos.bank.token_urlsafe", side_effect=passwords),
+        clock.at(night),
+        redirect_stdout(output),
+        patch("src.demos.setup.token_urlsafe", return_value="Demo test password"),
     ):
-        clock.now.return_value = datetime(2026, 1, 1, 12)
-        demo_bank()
-    output = capsys.readouterr().out
-    assert "Иванов Иван: login successful" in output
-    assert "Frozen accounts: 1" in output
-    assert "Иванов Иван: frozen, available: 0.00 RUB" in output
-    assert "Иванов Иван: active, available: 1200.00 RUB" in output
-    assert "Bank total before closing: 2500.00 RUB" in output
-    assert "Savings payout: 500.00 RUB" in output
+        bank = run_demo()
+        assert clock.now() == night
+        with pytest.raises(InvalidOperationError, match="Service is unavailable"):
+            bank.freeze_account(bank.get_clients_ranking()[0].account_numbers[0])
+    return bank, output.getvalue()
+
+
+def test_bank_and_masked_accounts(demo) -> None:
+    bank, output = demo
+    clients = bank.get_clients_ranking()
+    accounts = bank.search_accounts(AccountStatus.ACTIVE)
+    frozen = bank.search_accounts(AccountStatus.FROZEN)
+    assert len(clients) == 8 and len(accounts) == 11 and len(frozen) == 1
+    assert {type(account) for account in accounts} == {
+        BankAccount,
+        SavingsAccount,
+        PremiumAccount,
+        InvestmentAccount,
+    }
+    assert "Клиентов: 8 | Счетов: 12" in output
+    assert "Demo test password" not in output
+    for client in clients:
+        assert client.email not in output and client.phone not in output
+        assert all(number not in output for number in client.account_numbers)
+
+
+def test_queue_and_execution(demo) -> None:
+    bank, output = demo
+    queued = re.findall(r"#(\d+) \[QUEUED\]", output)
+    finished = re.findall(r"#(\d+) \[(?:COMPLETED|FAILED)\]", output)
+    assert queued == [f"{number:02d}" for number in range(1, 41)]
+    assert finished[0] == "10" and sorted(finished) == queued
+    assert "Осталось в очереди: 0" in output
+    entries = bank.audit_log.filter()
+    assert len({entry.transaction_id for entry in entries}) == 40
+    assert entries[-1].timestamp - entries[0].timestamp == timedelta(minutes=10)
+
+
+def test_retry_and_conversion(demo) -> None:
+    bank, output = demo
+    first, second = [
+        entry for entry in bank.audit_log.filter() if entry.currency is Currency.EUR
+    ]
+    assert first.transaction_id == second.transaction_id
+    assert first.status is TransactionStatus.QUEUED
+    assert first.error == "Exchange rate unavailable"
+    assert second.status is TransactionStatus.COMPLETED and second.attempt == 2
+    assert second.timestamp - first.timestamp == timedelta(seconds=30)
+    assert "10:00:00 #09 [RETRY]" in output
+    assert "10:00:30 #09 [COMPLETED]" in output
+    assert "зачислено 1500.00 RUB" in output
+
+
+def test_rejections_and_suspicious_transfers(demo) -> None:
+    bank, output = demo
+    audit = bank.audit_log
+    blocked = audit.filter(risk=RiskLevel.HIGH)
+    assert [entry.factors for entry in blocked] == [
+        (RiskFactor.LARGE_AMOUNT,),
+        (RiskFactor.FREQUENT,),
+    ]
+    assert all(entry.status is TransactionStatus.FAILED for entry in blocked)
+    assert audit.error_statistics() == {
+        "Transaction blocked due to high risk": 2,
+        "Insufficient funds for transfer": 1,
+        "Account is frozen": 1,
+        "Exchange rate unavailable": 1,
+    }
+    suspicious = output.split("Подозрительные переводы клиента:\n")[1].split("\n\n")[0]
+    assert "MEDIUM: новый получатель | COMPLETED" in suspicious
+    assert "HIGH: крупная сумма | FAILED" in suspicious
+    assert "HIGH: частые переводы | FAILED" in suspicious
+    assert "#06 " not in suspicious and "#07 " not in suspicious
+
+
+def test_client_history_shows_actual_money_movements(demo) -> None:
+    _, output = demo
+    assert "Счета клиента: Иванов Иван" in output
+    assert "****1001 BankAccount:" in output and "****1009 SavingsAccount:" in output
+    history = output.split("История операций:\n")[1].split("\n\n")[0]
+    assert "#03 ****1001 -252.50 RUB → Петрова Анна" in history
+    assert "#04 ****1009 -1500.00 RUB → Смирнов Олег" in history
+    assert "#02 ****1009 Отклонено: 100000.00 RUB" in history
+    assert "#10 ****1001 +900.00 RUB ← Соколова Мария" in history
+    assert "#09 ****1001 +1500.00 RUB ← Орлов Максим" in history
+    assert history.count("#09 ") == 1 and "#06 " not in history
+
+
+def test_statistics_count_transfers_separately_from_attempts(demo) -> None:
+    bank, output = demo
+    audit = bank.audit_log
+    assert len(audit.filter()) == 41
+    assert len(audit.filter(status=TransactionStatus.COMPLETED)) == 36
+    assert len(audit.filter(status=TransactionStatus.FAILED)) == 4
     assert (
-        "Ranking by RUB balance:\nИванов Иван: 1200.00 RUB\nПетрова Анна: 800.00 RUB"
+        "Всего переводов: 40\nПопыток исполнения: 41\nВыполнено: 36\nОтклонено: 4"
         in output
     )
-    assert "Bank total after closing: 2000.00 RUB" in output
-    for attempt in (1, 2, 3):
-        assert f"Петрова Анна: login attempt {attempt} failed" in output
-    assert "Петрова Анна: blocked" in output
-    assert "blocked after 3 failed login attempts" in caplog.text
-    for password in (*passwords, "wrong password"):
-        assert password not in output and password not in caplog.text
+    assert f"Подозрительных: {len(audit.suspicious_transactions())}" in output
 
 
-def test_bank_demo_at_night(capsys: pytest.CaptureFixture[str]) -> None:
-    with patch("src.bank.service.datetime") as clock:
-        clock.now.return_value = datetime(2026, 1, 1, 0)
-        main()
-    output = capsys.readouterr().out
-    assert (
-        "Bank operation rejected: Service is unavailable from 00:00 to 05:00" in output
-    )
-    assert "Savings payout:" not in output
-    assert "=== Transaction queue ===" not in output
+def test_ranking_and_currency_balances(demo) -> None:
+    bank, output = demo
+    ranking = output.split("Топ-3 клиентов по балансу в RUB:\n")[1].split("\n\n")[0]
+    clients = bank.get_clients_ranking()
+    assert len(ranking.splitlines()) == 3
+    for rank, client in enumerate(clients[:3], start=1):
+        balance = bank.get_total_balance(client_id=client.client_id)
+        assert f"{rank}. {client.full_name}: {balance:.2f} RUB" in ranking
+    assert bank.get_total_balance() == Decimal(776_000) + 900 + 1500 - Decimal("2.50")
+    assert bank.get_total_balance(Currency.USD) == 1990
+    assert bank.get_total_balance(Currency.EUR) == 1485
+    assert "Общий баланс банка:\n778397.50 RUB\n1990.00 USD\n1485.00 EUR" in output
 
 
-def test_ten_transactions_demo(capsys: pytest.CaptureFixture[str]) -> None:
-    with patch("src.bank.service.datetime") as clock:
-        clock.now.return_value = datetime(2026, 1, 1, 12)
-        demo_transactions()
-    output = capsys.readouterr().out
-    assert "Queued: 10" in output
-    assert output.count(", completed") == 7
-    assert (
-        "1. Мария -> Анна: 10.00 USD, fee: 0.00, completed\n   Credited: 900.00 RUB"
-        in output
-    )
-    assert "Иван -> Олег: 200.00 RUB, fee: 2.00, completed" in output
-    assert output.count("failed: Account is frozen") == 2
-    assert output.count("failed: Insufficient funds for transfer") == 1
-    assert "Remaining in queue: 0" in output
+def test_choose_two_distinct_accounts() -> None:
+    accounts = [BankAccount(name, Currency.RUB) for name in ("Иван", "Анна", "Олег")]
+    original = accounts.copy()
+    rng = Random(42)
+    for _ in range(10):
+        pair = choose_accounts(accounts, rng)
+        assert accounts == original
+        assert isinstance(pair, tuple)
+        sender, recipient = pair
+        assert sender in accounts and recipient in accounts and sender is not recipient

@@ -1,7 +1,8 @@
-from datetime import datetime, time
+from datetime import time
 from decimal import Decimal
 from uuid import UUID
 
+from src import clock
 from src.accounts import AccountStatus, BankAccount, Currency
 from src.audit import AuditLog
 from src.exceptions import (
@@ -145,5 +146,5 @@ class Bank:
 
     @staticmethod
     def _check_operation_time() -> None:
-        if time(0, 0) <= datetime.now().time() < time(5, 0):
+        if time(0, 0) <= clock.now().time() < time(5, 0):
             raise InvalidOperationError("Service is unavailable from 00:00 to 05:00")

@@ -5,11 +5,8 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
-import pytest
-
 from src.accounts import BankAccount, Currency
 from src.audit import AuditLevel, AuditLog, RiskFactor, RiskLevel
-from src.demos.audit import demo_audit
 from src.transactions import Transaction, TransactionStatus
 from src.transactions.processor import TransactionProcessor
 from src.transactions.queue import TransactionQueue
@@ -110,22 +107,3 @@ def test_empty_audit_log(tmp_path: Path) -> None:
     path = tmp_path / "audit.json"
     audit.save(path)
     assert json.loads(path.read_text(encoding="utf-8")) == []
-
-
-def test_audit_demo(capsys: pytest.CaptureFixture[str]) -> None:
-    audit = demo_audit()
-    output = capsys.readouterr().out
-    assert "100000.00 RUB: failed, risk: high, factors: large_amount" in output
-    assert "250.00 RUB: completed, risk: low" in output
-    assert "100.00 RUB: failed, risk: high, factors: frequent" in output
-    assert "Risk profile: low: 1, medium: 3, high: 2" in output
-    assert "Transaction blocked due to high risk: 2" in output
-    assert "Account is frozen: 1" in output
-    assert len(audit.filter()) == 6
-    errors = [entry.error for entry in audit.filter(level=AuditLevel.ERROR)]
-    assert "Transaction blocked due to high risk" in errors
-    assert "Account is frozen" in errors
-    assert audit.error_statistics() == {
-        "Transaction blocked due to high risk": 2,
-        "Account is frozen": 1,
-    }

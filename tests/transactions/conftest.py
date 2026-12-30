@@ -26,6 +26,6 @@ def queue() -> TransactionQueue:
 
 @pytest.fixture
 def processor():
-    with patch("src.bank.service.datetime") as clock:
+    with patch("src.bank.service.clock") as clock:
         clock.now.return_value = datetime(2026, 1, 1, 12)
         yield TransactionProcessor()

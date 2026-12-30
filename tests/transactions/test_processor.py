@@ -122,7 +122,7 @@ def test_failed_transfer_preserves_minimum_and_queue_continues(
 def test_night_rejection_preserves_queue(queue, sender, recipient) -> None:
     tx = Transaction(sender, recipient, Decimal(10))
     queue.add(tx)
-    with patch("src.bank.service.datetime") as clock:
+    with patch("src.bank.service.clock") as clock:
         clock.now.return_value = datetime(2026, 1, 1, 4, 59)
         with pytest.raises(InvalidOperationError):
             TransactionProcessor().process_ready(queue)
@@ -176,7 +176,7 @@ def test_retry_keeps_transaction_and_does_not_double_charge(
     tx = Transaction(sender, recipient, Decimal(100))
     queue.add(tx)
     later = tx.created_at + timedelta(seconds=30)
-    with patch("src.transactions.processor.datetime") as clock:
+    with patch("src.transactions.processor.clock") as clock:
         clock.now.return_value = tx.created_at
         assert processor.process_ready(queue) == [tx]
         assert tx.status is TransactionStatus.QUEUED and tx.attempts == 1
@@ -198,7 +198,7 @@ def test_missing_rate_fails_after_three_attempts(queue, processor, sender) -> No
     recipient = BankAccount("Анна", Currency.USD)
     tx = Transaction(sender, recipient, Decimal(100))
     queue.add(tx)
-    with patch("src.transactions.processor.datetime") as clock:
+    with patch("src.transactions.processor.clock") as clock:
         for seconds in (0, 30, 60):
             clock.now.return_value = tx.created_at + timedelta(seconds=seconds)
             assert processor.process_ready(queue) == [tx]
