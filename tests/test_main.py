@@ -3,7 +3,10 @@ from unittest.mock import patch
 
 import pytest
 
-from src.main import demo_bank, demo_transactions, demo_withdrawals, main
+from src.demos.accounts import demo_withdrawals
+from src.demos.bank import demo_bank
+from src.demos.transactions import demo_transactions
+from src.main import main
 
 
 def test_demo_continues_after_rejected_operations(
@@ -50,8 +53,8 @@ def test_bank_demo(
 ) -> None:
     passwords = ("Example password for Ivan", "Example password for Anna")
     with (
-        patch("src.bank.datetime") as clock,
-        patch("src.main.token_urlsafe", side_effect=passwords),
+        patch("src.bank.service.datetime") as clock,
+        patch("src.demos.bank.token_urlsafe", side_effect=passwords),
     ):
         clock.now.return_value = datetime(2026, 1, 1, 12)
         demo_bank()
@@ -76,7 +79,7 @@ def test_bank_demo(
 
 
 def test_bank_demo_at_night(capsys: pytest.CaptureFixture[str]) -> None:
-    with patch("src.bank.datetime") as clock:
+    with patch("src.bank.service.datetime") as clock:
         clock.now.return_value = datetime(2026, 1, 1, 0)
         main()
     output = capsys.readouterr().out
@@ -88,7 +91,7 @@ def test_bank_demo_at_night(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_ten_transactions_demo(capsys: pytest.CaptureFixture[str]) -> None:
-    with patch("src.bank.datetime") as clock:
+    with patch("src.bank.service.datetime") as clock:
         clock.now.return_value = datetime(2026, 1, 1, 12)
         demo_transactions()
     output = capsys.readouterr().out

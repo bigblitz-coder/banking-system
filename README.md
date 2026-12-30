@@ -54,6 +54,23 @@ python -m src.main
 остаток. Для внешнего перевода на 200 ₽ комиссия составляет 2 ₽. В конце
 очередь пуста. Правила переводов описаны в [алгоритме](docs/algorithm.md#очередь-переводов).
 
+В `demo_audit()` Максим отправляет шесть переводов. В журнале видны сумма,
+уровень риска, сработавшие правила и результат каждой попытки. Три перевода
+проходят. Банк отклоняет перевод на 100 000 ₽ из-за суммы, перевод на 50 ₽
+из-за заморозки счёта и последний перевод на 100 ₽ из-за трёх успешных
+переводов за последнюю минуту. В конце программа выводит профиль риска
+клиента и статистику ошибок: две блокировки по риску и один отказ из-за
+заморозки счёта.
+
+Чтобы сохранить журнал демонстрации в `audit.json`, выполни в рабочее время банка:
+
+```bash
+python -c 'from pathlib import Path; from src.demos.audit import demo_audit; demo_audit().save(Path("audit.json"))'
+```
+
+Файл перезаписывается при каждом сохранении. [Правила аудита](docs/algorithm.md#аудит-переводов)
+описывают фильтры, отчёты и учебные пороги риска.
+
 С 00:00 до 05:00 по местному времени банк отклоняет операции, меняющие
 его данные. В этот период `demo_bank()` останавливается на регистрации
 первого клиента, а программа выводит причину отказа. Примеры с отдельными
@@ -76,18 +93,35 @@ ruff check src tests
 ruff format --check src tests
 ```
 
-Для запуска одного теста: `pytest -v tests/test_bank_account.py::test_deposit_and_withdraw`.
+Для запуска тестов переводов: `pytest -v tests/transactions`.
+Для одного теста: `pytest -v tests/accounts/test_bank_account.py::test_deposit_and_withdraw`.
 Чтобы применить форматирование, выполни `ruff format src tests`.
 
 ## Структура
 
-- `src/main.py` — демонстрация операций и обработка ошибок.
-- `src/accounts.py` — иерархия счетов, статусы, валюты и типы активов.
-- `src/client.py` — модуль для данных клиента и номеров его счетов.
-- `src/bank.py` — модуль для управления клиентами, счетами и доступом к операциям.
-- `src/transactions.py` — данные перевода, типы, приоритеты и статусы.
-- `src/transaction_queue.py` — добавление, отмена и выбор готового перевода.
-- `src/transaction_processor.py` — проведение переводов, комиссии, конвертация валют, повторные попытки и журнал ошибок.
-- `src/exceptions.py` — исключения для неверных данных и отклонённых операций.
-- `tests/` — тесты модели и консольного вывода на pytest.
-- [docs/algorithm.md](docs/algorithm.md) — правила работы банка, счетов и расчёта баланса.
+Код сгруппирован по предметным областям. У каждого пакета с банковской
+логикой есть одноимённая папка в `tests/`.
+
+| Пакет | Где искать код |
+|---|---|
+| [src/accounts/](src/accounts/) | `base.py` — общие правила и обычный счёт. `savings.py`, `premium.py`, `investment.py` — особенности каждого типа счёта. |
+| [src/bank/](src/bank/) | `client.py` — данные клиента и пароль. `service.py` — регистрация, вход, управление счетами и рейтинг. |
+| [src/transactions/](src/transactions/) | `models.py` — данные и статусы перевода. `queue.py` — приоритеты, отмена и расписание. `processor.py` — исполнение, комиссии, курсы и повторы. |
+| [src/audit/](src/audit/) | `log.py` — журнал, фильтры и отчёты. `risk.py` — оценка риска перед переводом. |
+| [src/demos/](src/demos/) | Примеры работы со счетами, банком, переводами и аудитом. |
+
+[src/main.py](src/main.py) запускает демонстрации. Общие исключения собраны
+в [src/exceptions.py](src/exceptions.py). Правила операций описаны
+в [docs/algorithm.md](docs/algorithm.md).
+
+В `__init__.py` пакетов перечислены основные классы, которые можно импортировать
+прямо из пакета. Например:
+
+```python
+from src.accounts import BankAccount, Currency, SavingsAccount
+from src.audit import AuditLog, RiskAnalyzer
+from src.bank import Bank, Client
+from src.transactions import Transaction
+from src.transactions.processor import TransactionProcessor
+from src.transactions.queue import TransactionQueue
+```

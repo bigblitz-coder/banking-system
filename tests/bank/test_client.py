@@ -6,7 +6,7 @@ from uuid import UUID
 
 import pytest
 
-from src.client import Client, ClientStatus
+from src.bank import Client, ClientStatus
 from src.exceptions import (
     ClientAgeValidationError,
     ClientContactValidationError,
@@ -57,7 +57,7 @@ def test_client_turns_eighteen_on_birthday(details: dict) -> None:
             return today
 
     details["birth_date"] = TestDate(2008, 5, 15)
-    with patch("src.client.date", TestDate):
+    with patch("src.bank.client.date", TestDate):
         today = date(2026, 5, 14)
         with pytest.raises(ClientAgeValidationError):
             Client(**details)
@@ -88,7 +88,7 @@ def test_client_turns_eighteen_on_birthday(details: dict) -> None:
 def test_invalid_client(details: dict, field: str, value, error) -> None:
     details[field] = value
     client = Client.__new__(Client)
-    with patch("src.client.uuid4") as generate_id:
+    with patch("src.bank.client.uuid4") as generate_id:
         with pytest.raises(error):
             client.__init__(**details)
         generate_id.assert_not_called()
@@ -114,7 +114,7 @@ def test_hash_password_returns_pbkdf2_bytes() -> None:
 @pytest.mark.parametrize("password", [None, b"x" * 15, "я" * 14])
 def test_invalid_password_rejected_before_hashing(password) -> None:
     with (
-        patch("src.client.token_bytes") as generate_salt,
+        patch("src.bank.client.token_bytes") as generate_salt,
         patch.object(Client, "_hash_password") as hash_password,
     ):
         with pytest.raises(ClientPasswordValidationError):
@@ -136,7 +136,7 @@ def test_prepare_password_uses_fresh_salt() -> None:
 def test_verify_password_uses_saved_salt(details: dict) -> None:
     client = Client(**details)
     password = details["password"]
-    with patch("src.client.token_bytes") as generate_salt:
+    with patch("src.bank.client.token_bytes") as generate_salt:
         assert client._verify_password(password) is True
         assert client._verify_password(password + "!") is False
         generate_salt.assert_not_called()
