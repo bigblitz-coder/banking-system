@@ -1,146 +1,13 @@
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from unittest.mock import patch
-from uuid import UUID, uuid4
 
 import pytest
 
 from src.accounts import BankAccount, Currency, PremiumAccount, SavingsAccount
 from src.exceptions import InvalidOperationError, RateUnavailableError, TransactionError
-from src.transaction_processor import TransactionProcessor
-from src.transaction_queue import TransactionQueue
-from src.transactions import (
-    Transaction,
-    TransactionPriority,
-    TransactionStatus,
-    TransactionType,
-)
-
-
-@pytest.fixture
-def sender() -> BankAccount:
-    return BankAccount("Иван", Currency.RUB, Decimal(1000))
-
-
-@pytest.fixture
-def recipient() -> BankAccount:
-    return BankAccount("Анна", Currency.RUB, Decimal(50))
-
-
-@pytest.fixture
-def queue() -> TransactionQueue:
-    return TransactionQueue()
-
-
-@pytest.fixture
-def processor():
-    with patch("src.bank.datetime") as clock:
-        clock.now.return_value = datetime(2026, 1, 1, 12)
-        yield TransactionProcessor()
-
-
-def test_new_transaction(sender, recipient) -> None:
-    tx = Transaction(sender, recipient, Decimal(25))
-    assert isinstance(tx.transaction_id, UUID)
-    assert tx.transaction_type is TransactionType.INTERNAL
-    assert tx.sender is sender and tx.recipient is recipient
-    assert tx.currency is Currency.RUB and tx.amount == Decimal(25)
-    assert tx.status is TransactionStatus.CREATED
-    assert tx.priority is TransactionPriority.NORMAL
-    assert tx.scheduled_at == tx.created_at
-    assert tx.finished_at is None and tx.failure_reason is None
-    assert tx.attempts == 0 and tx.fee == tx.credited_amount == 0
-
-
-@pytest.mark.parametrize(
-    ("field", "value", "error"),
-    [
-        ("sender", None, TransactionError),
-        ("recipient", "Анна", TransactionError),
-        ("amount", 10, InvalidOperationError),
-        ("amount", Decimal(0), InvalidOperationError),
-        ("amount", Decimal(-1), InvalidOperationError),
-        ("amount", Decimal("NaN"), InvalidOperationError),
-        ("amount", Decimal("Infinity"), InvalidOperationError),
-        ("transaction_type", "external", TransactionError),
-        ("priority", 1, TransactionError),
-        ("scheduled_at", "12:00", TransactionError),
-        ("scheduled_at", datetime(2026, 1, 1, tzinfo=UTC), TransactionError),
-    ],
-)
-def test_invalid_transaction_creates_no_id_or_fields(
-    sender, recipient, field, value, error
-) -> None:
-    data = {"sender": sender, "recipient": recipient, "amount": Decimal(10)}
-    data[field] = value
-    tx = Transaction.__new__(Transaction)
-    with patch("src.transactions.uuid4") as generate_id:
-        with pytest.raises(error):
-            tx.__init__(**data)
-        generate_id.assert_not_called()
-    assert vars(tx) == {}
-
-
-def test_reject_transfer_to_same_account(sender) -> None:
-    with pytest.raises(TransactionError):
-        Transaction(sender, sender, Decimal(1))
-
-
-def test_queue_respects_schedule_and_insertion_order(queue, sender, recipient) -> None:
-    now = datetime.now()
-    later = now + timedelta(hours=1)
-    delayed = Transaction(
-        sender,
-        recipient,
-        Decimal(1),
-        scheduled_at=later,
-        priority=TransactionPriority.HIGH,
-    )
-    first = Transaction(sender, recipient, Decimal(2), scheduled_at=now)
-    second = Transaction(sender, recipient, Decimal(3), scheduled_at=now)
-    for tx in (delayed, first, second):
-        queue.add(tx)
-    assert queue.next_ready(now) is first
-    assert len(queue) == 3
-    queue.cancel(first.transaction_id)
-    assert queue.next_ready(now) is second
-    queue.cancel(second.transaction_id)
-    assert queue.next_ready(now) is None
-    assert queue.next_ready(later) is delayed
-
-
-def test_queue_selects_highest_ready_priority(queue, sender, recipient) -> None:
-    low = Transaction(sender, recipient, Decimal(1), priority=TransactionPriority.LOW)
-    high = Transaction(sender, recipient, Decimal(2), priority=TransactionPriority.HIGH)
-    normal = Transaction(sender, recipient, Decimal(3))
-    for tx in (low, high, normal):
-        queue.add(tx)
-    now = datetime.now()
-    assert queue.next_ready(now) is high
-    assert len(queue) == 3
-    queue.cancel(high.transaction_id)
-    assert queue.next_ready(now) is normal
-
-
-def test_cancellation_and_duplicate_submission(
-    queue, sender, recipient, processor
-) -> None:
-    tx = Transaction(sender, recipient, Decimal(10))
-    queue.add(tx)
-    assert tx.status is TransactionStatus.QUEUED
-    with pytest.raises(TransactionError):
-        queue.add(tx)
-    with pytest.raises(TransactionError):
-        TransactionQueue().add(tx)
-    with pytest.raises(TransactionError):
-        queue.cancel(uuid4())
-    queue.cancel(tx.transaction_id)
-    assert tx.status is TransactionStatus.CANCELLED
-    assert tx.finished_at >= tx.created_at and tx.attempts == 0
-    with pytest.raises(TransactionError):
-        queue.add(tx)
-    assert processor.process_ready(queue) == []
-    assert (sender.balance, recipient.balance) == (Decimal(1000), Decimal(50))
+from src.transactions import Transaction, TransactionStatus, TransactionType
+from src.transactions.processor import TransactionProcessor
 
 
 def test_processor_leaves_future_transaction_queued(
@@ -255,7 +122,7 @@ def test_failed_transfer_preserves_minimum_and_queue_continues(
 def test_night_rejection_preserves_queue(queue, sender, recipient) -> None:
     tx = Transaction(sender, recipient, Decimal(10))
     queue.add(tx)
-    with patch("src.bank.datetime") as clock:
+    with patch("src.bank.service.datetime") as clock:
         clock.now.return_value = datetime(2026, 1, 1, 4, 59)
         with pytest.raises(InvalidOperationError):
             TransactionProcessor().process_ready(queue)
@@ -309,7 +176,7 @@ def test_retry_keeps_transaction_and_does_not_double_charge(
     tx = Transaction(sender, recipient, Decimal(100))
     queue.add(tx)
     later = tx.created_at + timedelta(seconds=30)
-    with patch("src.transaction_processor.datetime") as clock:
+    with patch("src.transactions.processor.datetime") as clock:
         clock.now.return_value = tx.created_at
         assert processor.process_ready(queue) == [tx]
         assert tx.status is TransactionStatus.QUEUED and tx.attempts == 1
@@ -331,7 +198,7 @@ def test_missing_rate_fails_after_three_attempts(queue, processor, sender) -> No
     recipient = BankAccount("Анна", Currency.USD)
     tx = Transaction(sender, recipient, Decimal(100))
     queue.add(tx)
-    with patch("src.transaction_processor.datetime") as clock:
+    with patch("src.transactions.processor.datetime") as clock:
         for seconds in (0, 30, 60):
             clock.now.return_value = tx.created_at + timedelta(seconds=seconds)
             assert processor.process_ready(queue) == [tx]

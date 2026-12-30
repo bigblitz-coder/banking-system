@@ -2,7 +2,8 @@ from datetime import datetime
 from uuid import UUID
 
 from src.exceptions import TransactionError
-from src.transactions import Transaction
+
+from .models import Transaction
 
 
 class TransactionQueue:

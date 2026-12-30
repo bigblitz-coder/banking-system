@@ -3,14 +3,16 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, DecimalException
 
 from src.accounts import Currency
+from src.audit import AuditLog, RiskAnalyzer, RiskLevel
 from src.bank import Bank
 from src.exceptions import (
     AccountError,
     RateUnavailableError,
     TransactionError,
 )
-from src.transaction_queue import TransactionQueue
-from src.transactions import Transaction, TransactionStatus, TransactionType
+
+from .models import Transaction, TransactionStatus, TransactionType
+from .queue import TransactionQueue
 
 
 class TransactionProcessor:
@@ -20,6 +22,12 @@ class TransactionProcessor:
 
     def __init__(self) -> None:
         self._rates: dict[tuple[Currency, Currency], Decimal] = {}
+        self._risk_analyzer = RiskAnalyzer()
+        self._standalone_log = AuditLog()
+
+    @property
+    def standalone_log(self) -> AuditLog:
+        return self._standalone_log
 
     def set_rate(self, source: Currency, target: Currency, rate: Decimal) -> None:
         if not isinstance(source, Currency) or not isinstance(target, Currency):
@@ -45,7 +53,30 @@ class TransactionProcessor:
         return processed
 
     def _process(self, transaction: Transaction, now: datetime) -> None:
+        sender = transaction.sender
+        bank = sender._bank
+        if bank is None:
+            audit = self.standalone_log
+            client_id = None
+            history = audit.filter(
+                sender_id=sender.account_id, status=TransactionStatus.COMPLETED
+            )
+        else:
+            audit = bank.audit_log
+            client_id = bank._account_owners[sender.account_number]
+            history = audit.filter(
+                client_id=client_id, status=TransactionStatus.COMPLETED
+            )
+        risk, factors = self._risk_analyzer.analyze(transaction, history, now)
+        self._execute(transaction, now, risk)
+        audit._record(transaction, client_id, now, risk, factors)
+
+    def _execute(
+        self, transaction: Transaction, now: datetime, risk: RiskLevel
+    ) -> None:
         try:
+            if risk is RiskLevel.HIGH:
+                raise TransactionError("Transaction blocked due to high risk")
             fee = self._calculate_fee(transaction)
             credit = self._convert(transaction)
             transaction.sender._transfer_to(

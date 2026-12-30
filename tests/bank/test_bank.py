@@ -14,8 +14,7 @@ from src.accounts import (
     PremiumAccount,
     SavingsAccount,
 )
-from src.bank import Bank
-from src.client import Client, ClientStatus
+from src.bank import Bank, Client, ClientStatus
 from src.exceptions import (
     AccountClosedError,
     AccountError,
@@ -30,7 +29,7 @@ IVAN_PASSWORD = "Test password for Ivan"
 
 @pytest.fixture
 def clock():
-    with patch("src.bank.datetime") as clock:
+    with patch("src.bank.service.datetime") as clock:
         clock.now.return_value = datetime(2026, 1, 1, 12)
         yield clock
 

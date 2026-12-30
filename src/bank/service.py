@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from src.accounts import AccountStatus, BankAccount, Currency
-from src.client import Client, ClientStatus
+from src.audit import AuditLog
 from src.exceptions import (
     AccountError,
     ClientError,
@@ -11,12 +11,19 @@ from src.exceptions import (
     InvalidOperationError,
 )
 
+from .client import Client, ClientStatus
+
 
 class Bank:
     def __init__(self) -> None:
         self._clients: dict[UUID, Client] = {}
         self._accounts: dict[str, BankAccount] = {}
         self._account_owners: dict[str, UUID] = {}
+        self._audit_log = AuditLog()
+
+    @property
+    def audit_log(self) -> AuditLog:
+        return self._audit_log
 
     def add_client(self, client: Client) -> None:
         self._check_operation_time()
@@ -63,6 +70,7 @@ class Bank:
             raise InvalidOperationError("New accounts must be active")
         if account.account_number in self._accounts:
             raise AccountError("Account number already exists")
+        account._bank = self
         self._accounts[account.account_number] = account
         self._account_owners[account.account_number] = client_id
         client._add_account_number(account.account_number)

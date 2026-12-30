@@ -112,7 +112,7 @@ def test_invalid_account_number(number) -> None:
     ],
 )
 def test_invalid_account_does_not_generate_id(account_type, terms, error) -> None:
-    with patch("src.accounts.uuid4") as generate_id:
+    with patch("src.accounts.base.uuid4") as generate_id:
         with pytest.raises(error):
             account_type("Greg", Currency.RUB, **terms)
         generate_id.assert_not_called()
