@@ -3,6 +3,7 @@ from decimal import Decimal
 from secrets import token_urlsafe
 
 from src.accounts import (
+    AccountStatus,
     BankAccount,
     Currency,
     InvestmentAccount,
@@ -30,6 +31,7 @@ def create_bank() -> tuple[Bank, dict[str, Client], dict[str, BankAccount]]:
             kind,
             currency,
             Decimal(balance),
+            status=AccountStatus.ACTIVE,
             account_number=f"{1001 + len(accounts):012d}",
             **options,
         )

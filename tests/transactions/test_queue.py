@@ -59,6 +59,7 @@ def test_cancellation_and_duplicate_submission(
         queue.cancel(uuid4())
     queue.cancel(tx.transaction_id)
     assert tx.status is TransactionStatus.CANCELLED
+    assert tx.finished_at is not None
     assert tx.finished_at >= tx.created_at and tx.attempts == 0
     with pytest.raises(TransactionError):
         queue.add(tx)

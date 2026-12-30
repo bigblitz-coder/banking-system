@@ -1,10 +1,11 @@
 import logging
+from pathlib import Path
 
 from src.demos.runner import run_demo
 
 
 def main() -> None:
-    run_demo()
+    run_demo(Path("output"))
 
 
 if __name__ == "__main__":

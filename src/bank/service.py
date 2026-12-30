@@ -26,6 +26,18 @@ class Bank:
     def audit_log(self) -> AuditLog:
         return self._audit_log
 
+    @property
+    def client_count(self) -> int:
+        return len(self._clients)
+
+    @property
+    def account_count(self) -> int:
+        return len(self._accounts)
+
+    @property
+    def accounts(self) -> tuple[BankAccount, ...]:
+        return tuple(self._accounts.values())
+
     def add_client(self, client: Client) -> None:
         self._check_operation_time()
         if not isinstance(client, Client):
@@ -52,6 +64,7 @@ class Bank:
         currency: Currency,
         balance: Decimal = Decimal(0),
         *,
+        status: AccountStatus = AccountStatus.ACTIVE,
         account_number: str | None = None,
         **kwargs: Decimal,
     ) -> BankAccount:
@@ -64,7 +77,12 @@ class Bank:
                 "Account type must be BankAccount or a subclass"
             )
         account = account_type(
-            client.full_name, currency, balance, account_number=account_number, **kwargs
+            client.full_name,
+            currency,
+            balance,
+            status=status,
+            account_number=account_number,
+            **kwargs,
         )
 
         if account.status is not AccountStatus.ACTIVE:
